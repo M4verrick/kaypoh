@@ -1,9 +1,12 @@
 # Kaypoh
 
+For the implementation, data model, request flows, failure handling, and operational details, read [ARCHITECTURE.md](ARCHITECTURE.md).
+
 An AI assistant that lives in iMessage. Text it a link or a question like you would text a friend;
 it reads the live page, checks the rest of the web, and texts back with sources. Ask it to watch
-something and it stays quiet until that thing happens, then texts you once. It never buys, books or
-submits anything without a fresh "yes".
+something and it stays quiet until the condition first becomes true; it can re-arm after the condition
+becomes false and notify up to three times over the watch. It never buys, books or submits anything
+without a fresh "yes".
 
 **Who it's for.** A university student in Singapore. A friend drops a link in the group chat
 (concert tickets, a Scoot fare, a Klook pass, a Shopee listing); you forward it to Kaypoh instead of
