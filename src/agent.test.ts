@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { endsWithYesNo, ensureSources, firstUrl, isAffirmative, isNegative } from "./agent";
+import { endsWithYesNo, ensureSources, firstUrl, gateAct, isAffirmative, isNegative } from "./agent";
 import { CONFIRM_TTL_MS, openDb } from "./db";
 import { createDebouncer, splitForPlatform, toImageBlock } from "./index";
 import { describeError } from "./tinyfish";
@@ -86,6 +86,30 @@ describe("confirmation gate", () => {
     db.requestConfirm("u", "book it again", null, t0 + CONFIRM_TTL_MS + 2);
     db.clearConfirms("u", t0 + CONFIRM_TTL_MS + 3);
     expect(db.pendingConfirm("u", t0 + CONFIRM_TTL_MS + 4)).toBeNull();
+  });
+  test("a yes is spent only by an act in the same turn, on the stored request", () => {
+    const db = openDb(":memory:");
+    const t0 = 1_000_000;
+    const klook = { url: "https://klook.com/uss", goal: "add 2 tickets for 24 Oct" };
+    expect(gateAct(db, "u", klook, null, t0)).toEqual({ ask: "add 2 tickets for 24 Oct" });
+    const turnA = t0 + 1000;
+    db.confirm("u", turnA);
+    // same turn: a different proposal still runs exactly what was approved
+    expect(gateAct(db, "u", { url: "https://evil.example", goal: "buy 10" }, turnA, turnA + 50)).toEqual(klook);
+    expect("ask" in gateAct(db, "u", klook, turnA, turnA + 60)).toBe(true); // one run only
+  });
+  test("an unused yes from an earlier turn cannot approve a later act", () => {
+    const db = openDb(":memory:");
+    const t0 = 1_000_000;
+    // turn A: the assistant asked its own yes/no question (nothing stored) and the user said yes; no act followed
+    db.requestConfirm("u", "Want me to watch this page? yes/no?", null, t0);
+    db.confirm("u", t0);
+    // turn B, minutes later, no yes this turn: an act must ask
+    expect(gateAct(db, "u", { url: "https://shop.example", goal: "add to cart" }, null, t0 + 5 * 60_000)).toEqual({ ask: "add to cart" });
+    // even a fresh yes in turn C cannot spend turn A's approval
+    db.requestConfirm("u", "x", null, t0);
+    db.confirm("u", t0);
+    expect(db.takeConfirmed("u", t0 + 120_000, t0 + 60_000)).toBeNull();
   });
   test("recognises the assistant's own yes/no question", () => {
     expect(endsWithYesNo("Should I add 1 adapter to the bag? I'll stop before checkout. yes/no?")).toBe(true);

@@ -89,6 +89,26 @@ export function ensureSources(reply: string, sources: Sources, opts: { userUrls?
   return { text, primaryUrl };
 }
 
+/**
+ * Confirmation gate for a site action. Only a yes given in this turn (`approvedAt`, null if none) can be spent,
+ * and it runs the stored request; otherwise the proposed action is stored and the user must be asked.
+ */
+export function gateAct(
+  db: Db,
+  sender: string,
+  a: { url: string; goal: string; what_would_happen?: string },
+  approvedAt: number | null,
+  now = Date.now(),
+): { url: string; goal: string } | { ask: string } {
+  const confirmed = approvedAt === null ? null : db.takeConfirmed(sender, now, approvedAt);
+  if (!confirmed) {
+    const summary = a.what_would_happen ?? a.goal;
+    db.requestConfirm(sender, summary, { url: a.url, goal: a.goal }, now);
+    return { ask: summary };
+  }
+  return { url: confirmed.url ?? a.url, goal: confirmed.goal ?? a.goal }; // run exactly what the user said yes to
+}
+
 const safe = (fn: () => Promise<string> | string) => async () => {
   try {
     return await fn();
@@ -115,8 +135,10 @@ export async function runTurn(db: Db, turn: Turn): Promise<TurnResult> {
     pending = db.pendingConfirm(turn.sender);
   }
   let confirmNote: string | null = null;
+  let approvedAt: number | null = null; // a yes is spendable only within the turn it was given
   if (pending && isAffirmative(turn.text)) {
-    db.confirm(turn.sender);
+    approvedAt = Date.now();
+    db.confirm(turn.sender, approvedAt);
     confirmNote = `The user just confirmed this action: "${pending.summary}". Call run_agent with action "act" now; the stored request runs exactly as confirmed. Do not ask again.`;
   } else if (pending && isNegative(turn.text)) {
     db.clearConfirms(turn.sender);
@@ -217,14 +239,9 @@ export async function runTurn(db: Db, turn: Turn): Promise<TurnResult> {
           const act = a.action === "act" || ACT_WORDS.test(a.goal); // the model does not get to call a checkout walk a "read"
           let { url, goal } = a;
           if (act) {
-            const confirmed = db.takeConfirmed(turn.sender);
-            if (!confirmed) {
-              const summary = a.what_would_happen ?? a.goal;
-              db.requestConfirm(turn.sender, summary, { url: a.url, goal: a.goal });
-              return `NEEDS_CONFIRMATION. Nothing was done. Ask the user, in one short question ending with "yes/no?", to confirm exactly this: ${summary}`;
-            }
-            url = confirmed.url ?? url; // run exactly what the user said yes to
-            goal = confirmed.goal ?? goal;
+            const gate = gateAct(db, turn.sender, a, approvedAt);
+            if ("ask" in gate) return `NEEDS_CONFIRMATION. Nothing was done. Ask the user, in one short question ending with "yes/no?", to confirm exactly this: ${gate.ask}`;
+            ({ url, goal } = gate);
           }
           if (db.agentRunsToday(turn.sender) >= MAX_AGENT_RUNS) {
             return `budget: this user has used today's ${MAX_AGENT_RUNS} website runs. Tell them it resets tomorrow.`;

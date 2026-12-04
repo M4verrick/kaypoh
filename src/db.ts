@@ -83,9 +83,10 @@ export function openDb(path = process.env.KAYPOH_DB ?? "kaypoh.sqlite") {
       db.run("update confirms set confirmed_at = ? where id = ?", [now, p.id]);
       return true;
     },
-    takeConfirmed(sender: string, now = Date.now()): Confirm | null {
-      const c = db.query("select * from confirms where sender = ? and confirmed_at is not null and consumed_at is null and confirmed_at > ? order by id desc limit 1")
-        .get(sender, now - CONFIRM_TTL_MS) as Confirm | null;
+    /** `since`: only a yes given at or after this time (the current turn's start) can be spent; an earlier turn's unused yes cannot. */
+    takeConfirmed(sender: string, now = Date.now(), since = 0): Confirm | null {
+      const c = db.query("select * from confirms where sender = ? and confirmed_at is not null and consumed_at is null and confirmed_at > ? and confirmed_at >= ? order by id desc limit 1")
+        .get(sender, now - CONFIRM_TTL_MS, since) as Confirm | null;
       if (c) db.run("update confirms set consumed_at = ? where id = ?", [now, c.id]);
       return c;
     },
