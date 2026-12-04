@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { endsWithYesNo, ensureSources, firstUrl, gateAct, isAffirmative, isNegative } from "./agent";
+import { ACT_WORDS, endsWithYesNo, ensureSources, firstUrl, gateAct, isAffirmative, isNegative, positiveInt } from "./agent";
 import { CONFIRM_TTL_MS, openDb } from "./db";
 import { createDebouncer, splitForPlatform, toImageBlock } from "./index";
 import { describeError } from "./tinyfish";
@@ -111,6 +111,16 @@ describe("confirmation gate", () => {
     db.confirm("u", t0);
     expect(db.takeConfirmed("u", t0 + 120_000, t0 + 60_000)).toBeNull();
   });
+  test("action words in a read goal force confirmation", () => {
+    const acts = [
+      "sign up for the newsletter", "complete the sign-up form", "signup with my email", "register for the run", "RSVP to the event",
+      "apply for the internship", "subscribe to alerts", "add the M size to bag", "add it to my bag", "add 2 to the basket", "add to cart",
+      "book a table for 2", "reserve seats", "go to checkout", "check out the item", "submit the form", "buy one", "enrol in the course",
+    ];
+    for (const g of acts) expect(ACT_WORDS.test(g)).toBe(true);
+    for (const g of ["read the price of the black bag", "list ticket categories and prices", "what dates are available in March"]) expect(ACT_WORDS.test(g)).toBe(false);
+    expect(ACT_WORDS.test("how do I apply sunscreen")).toBe(true); // accepted false positive: it only costs one confirmation
+  });
   test("recognises the assistant's own yes/no question", () => {
     expect(endsWithYesNo("Should I add 1 adapter to the bag? I'll stop before checkout. yes/no?")).toBe(true);
     expect(endsWithYesNo("Go ahead, **yes/no?**")).toBe(true);
@@ -157,6 +167,12 @@ describe("db", () => {
     expect(db.notes("+1")).toBe("");
     expect(db.firstContact("+65")).toBe(true);
     expect(db.firstContact("+65")).toBe(false);
+  });
+  test("a non-numeric run budget falls back to the default instead of disabling it", () => {
+    expect(positiveInt(undefined, 30)).toBe(30);
+    for (const v of ["abc", "", "0", "-1", "2.5", "NaN", "Infinity"]) expect(positiveInt(v, 30)).toBe(30);
+    expect(positiveInt("5", 30)).toBe(5);
+    expect(positiveInt(" 12 ", 30)).toBe(12);
   });
   test("agent run budget is a rolling 24 h window", () => {
     const db = openDb(":memory:");

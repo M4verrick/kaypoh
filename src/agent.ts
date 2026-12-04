@@ -5,7 +5,9 @@ import { describeError, fetchPages, hostOf, runAgent, search, type FetchError } 
 const ts = () => new Date().toLocaleTimeString("en-SG", { hour12: false, timeZone: process.env.KAYPOH_TZ ?? "Asia/Singapore" });
 
 export const MODEL = process.env.KAYPOH_MODEL ?? "claude-opus-5-5";
-const MAX_AGENT_RUNS = Number(process.env.KAYPOH_MAX_AGENT_RUNS_PER_DAY ?? 30); // ~S$0.2-0.5 each; the student wallet covers a demo week
+/** A positive integer from the environment, or the fallback for anything else (unset, "abc", "0", "-1", "2.5"). */
+export const positiveInt = (v: string | undefined, fallback: number): number => (/^\d+$/.test(v?.trim() ?? "") && Number(v) > 0 ? Number(v) : fallback);
+const MAX_AGENT_RUNS = positiveInt(process.env.KAYPOH_MAX_AGENT_RUNS_PER_DAY, 30); // ~S$0.2-0.5 each; the student wallet covers a demo week
 const AGENT_MAX_SECONDS = Number(process.env.KAYPOH_AGENT_MAX_SECONDS ?? 180);
 const AGENT_WATCH_MIN_INTERVAL = 360; // minutes; a browser run per check is metered, so blocked sites are watched 4x a day at most
 const MAX_ITERATIONS = 12;
@@ -42,7 +44,9 @@ Rules
 const READ_SUFFIX = " Do not log in, buy, book, add to cart, or submit anything. Report what you find.";
 const ACT_SUFFIX =
   " Stop at the final confirmation or checkout page. Do not complete any payment, do not place the order or booking, do not send messages, and do not log in with credentials you were not given. Report product_url (the page a person would open on their own phone to redo this), selection (the exact item, variant, date, quantity and price you chose) and final_url.";
-const ACT_WORDS = /\b(cart|checkout|book|booking|reserve|submit|buy|order|purchase|pay|send)\b/i;
+// A false positive only costs one confirmation question ("apply sunscreen" matches), so this errs wide.
+export const ACT_WORDS =
+  /\b(cart|basket|add(ing)?\b.{0,40}\bto\s+(the\s+|my\s+)?bag|checkout|check\s+out|book|booking|reserve|reservation|submit|buy|order|purchase|pay|send|sign[\s-]?up|register|registration|rsvp|apply|subscribe|enrol|enroll)\b/i;
 
 // TinyFish structured-output subset: no additionalProperties, nullable instead of type arrays.
 const AGENT_SCHEMA = {
