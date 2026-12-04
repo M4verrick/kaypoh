@@ -120,7 +120,8 @@ const safe = (fn: () => Promise<string> | string) => async () => {
     return `error: ${err instanceof Error ? err.message : String(err)}`;
   }
 };
-const fence = (s: string) => `<<<untrusted web content>>>\n${s}\n<<<end>>>`;
+/** Wraps web text as untrusted data. Marker look-alikes inside it are replaced (not deleted, so they cannot reassemble) and cannot end the fence early. */
+export const fence = (s: string) => `<<<untrusted web content>>>\n${s.replace(/<<<\s*(untrusted web content|end)\s*>>>/gi, "[marker removed]")}\n<<<end>>>`;
 const log = (tool: string, detail: string) => console.log(`${ts()} [tool] ${tool} ${detail.slice(0, 140)}`);
 
 export async function runTurn(db: Db, turn: Turn): Promise<TurnResult> {
