@@ -238,13 +238,19 @@ describe("runAgent", () => {
 
   test("a queued run gets its budget from when it starts", async () => {
     let polls = 0;
-    const startedAt = new Date().toISOString();
+    let startedAt: string | null = null; // set when the run first reports RUNNING, like the real service
     const { f } = fakeFetch([
       { test: /run-async$/, body: () => ({ run_id: "r3", error: null }) },
-      // first polls: still queued (no started_at); then running from now; then done
-      { test: /\/v1\/runs\/r3$/, body: () => (++polls < 3 ? { status: "PENDING", started_at: null } : polls < 5 ? { status: "RUNNING", started_at: startedAt } : { status: "COMPLETED", started_at: startedAt, result: { ok: true }, num_of_steps: 2, streaming_url: null }) },
+      // ~120 ms queued (no started_at), then running for ~150 ms: done ~270 ms after submit, past the 200 ms
+      // submit-based deadline but inside the ~320 ms start-based one.
+      { test: /\/v1\/runs\/r3$/, body: () => {
+        if (++polls < 3) return Bun.sleepSync(60), { status: "PENDING", started_at: null };
+        startedAt ??= new Date().toISOString();
+        if (polls === 3) return Bun.sleepSync(150), { status: "RUNNING", started_at: startedAt };
+        return { status: "COMPLETED", started_at: startedAt, result: { ok: true }, num_of_steps: 2, streaming_url: null };
+      } },
     ]);
-    const run = await runAgent({ url: "https://x", goal: "queued", max_seconds: 0 }, { fetchImpl: f, pollMs: 1, graceMs: 50, queueMs: 500 });
+    const run = await runAgent({ url: "https://x", goal: "queued", max_seconds: 0 }, { fetchImpl: f, pollMs: 1, graceMs: 200, queueMs: 500 });
     expect(run.status).toBe("COMPLETED");
   });
 

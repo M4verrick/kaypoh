@@ -73,7 +73,7 @@ External services and programs used by the checkout are:
 1. A model request whose action is `act`, or whose goal contains an action word matched by `ACT_WORDS`, enters the confirmation gate in `runTurn()`.
 2. Without an existing confirmation, `db.requestConfirm()` invalidates older unconsumed confirmations for that sender and stores the exact URL, goal, and summary. The tool returns `NEEDS_CONFIRMATION`, and the model must ask a question ending in `yes/no?`.
 3. A whole-message affirmative or negative reply is recognized before the next model turn. Confirmations expire after ten minutes.
-4. After an affirmative reply, `db.takeConfirmed()` atomically marks the confirmation consumed and returns the stored URL and goal. One confirmation permits one Agent run. When the confirmation stored a URL and goal, they replace any newly proposed values; a confirmation inferred from an assistant-authored `yes/no?` question stores neither and uses the tool call's proposed values.
+4. After an affirmative reply, `db.takeConfirmed()` atomically marks the confirmation consumed and returns the stored URL and goal. Only an Agent run in the same turn as the yes can consume it (`gateAct()`); an approval left unused when that turn ends cannot be spent by a later turn. One confirmation permits one Agent run. When the confirmation stored a URL and goal, they replace any newly proposed values; a confirmation inferred from an assistant-authored `yes/no?` question stores neither and uses the tool call's proposed values.
 5. The Agent instruction stops at the final confirmation or checkout page and forbids payment, order placement, message sending, and unprovided credentials. The resulting browser session is not shared with the user's phone.
 
 ### Watches

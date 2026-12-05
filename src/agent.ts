@@ -5,7 +5,9 @@ import { describeError, fetchPages, hostOf, runAgent, search, type FetchError } 
 const ts = () => new Date().toLocaleTimeString("en-SG", { hour12: false, timeZone: process.env.KAYPOH_TZ ?? "Asia/Singapore" });
 
 export const MODEL = process.env.KAYPOH_MODEL ?? "claude-opus-5-5";
-const MAX_AGENT_RUNS = Number(process.env.KAYPOH_MAX_AGENT_RUNS_PER_DAY ?? 30); // ~S$0.2-0.5 each; the student wallet covers a demo week
+/** A positive integer from the environment, or the fallback for anything else (unset, "abc", "0", "-1", "2.5"). */
+export const positiveInt = (v: string | undefined, fallback: number): number => (/^\d+$/.test(v?.trim() ?? "") && Number(v) > 0 ? Number(v) : fallback);
+const MAX_AGENT_RUNS = positiveInt(process.env.KAYPOH_MAX_AGENT_RUNS_PER_DAY, 30); // ~S$0.2-0.5 each; the student wallet covers a demo week
 const AGENT_MAX_SECONDS = Number(process.env.KAYPOH_AGENT_MAX_SECONDS ?? 180);
 const AGENT_WATCH_MIN_INTERVAL = 360; // minutes; a browser run per check is metered, so blocked sites are watched 4x a day at most
 const MAX_ITERATIONS = 12;
@@ -42,7 +44,9 @@ Rules
 const READ_SUFFIX = " Do not log in, buy, book, add to cart, or submit anything. Report what you find.";
 const ACT_SUFFIX =
   " Stop at the final confirmation or checkout page. Do not complete any payment, do not place the order or booking, do not send messages, and do not log in with credentials you were not given. Report product_url (the page a person would open on their own phone to redo this), selection (the exact item, variant, date, quantity and price you chose) and final_url.";
-const ACT_WORDS = /\b(cart|checkout|book|booking|reserve|submit|buy|order|purchase|pay|send)\b/i;
+// A false positive only costs one confirmation question ("apply sunscreen" matches), so this errs wide.
+export const ACT_WORDS =
+  /\b(cart|basket|add(ing)?\b.{0,40}\bto\s+(the\s+|my\s+)?bag|checkout|check\s+out|book|booking|reserve|reservation|submit|buy|order|purchase|pay|send|sign[\s-]?up|register|registration|rsvp|apply|subscribe|enrol|enroll)\b/i;
 
 // TinyFish structured-output subset: no additionalProperties, nullable instead of type arrays.
 const AGENT_SCHEMA = {
@@ -89,6 +93,26 @@ export function ensureSources(reply: string, sources: Sources, opts: { userUrls?
   return { text, primaryUrl };
 }
 
+/**
+ * Confirmation gate for a site action. Only a yes given in this turn (`approvedAt`, null if none) can be spent,
+ * and it runs the stored request; otherwise the proposed action is stored and the user must be asked.
+ */
+export function gateAct(
+  db: Db,
+  sender: string,
+  a: { url: string; goal: string; what_would_happen?: string },
+  approvedAt: number | null,
+  now = Date.now(),
+): { url: string; goal: string } | { ask: string } {
+  const confirmed = approvedAt === null ? null : db.takeConfirmed(sender, now, approvedAt);
+  if (!confirmed) {
+    const summary = a.what_would_happen ?? a.goal;
+    db.requestConfirm(sender, summary, { url: a.url, goal: a.goal }, now);
+    return { ask: summary };
+  }
+  return { url: confirmed.url ?? a.url, goal: confirmed.goal ?? a.goal }; // run exactly what the user said yes to
+}
+
 const safe = (fn: () => Promise<string> | string) => async () => {
   try {
     return await fn();
@@ -96,7 +120,8 @@ const safe = (fn: () => Promise<string> | string) => async () => {
     return `error: ${err instanceof Error ? err.message : String(err)}`;
   }
 };
-const fence = (s: string) => `<<<untrusted web content>>>\n${s}\n<<<end>>>`;
+/** Wraps web text as untrusted data. Marker look-alikes inside it are replaced (not deleted, so they cannot reassemble) and cannot end the fence early. */
+export const fence = (s: string) => `<<<untrusted web content>>>\n${s.replace(/<<<\s*(untrusted web content|end)\s*>>>/gi, "[marker removed]")}\n<<<end>>>`;
 const log = (tool: string, detail: string) => console.log(`${ts()} [tool] ${tool} ${detail.slice(0, 140)}`);
 
 export async function runTurn(db: Db, turn: Turn): Promise<TurnResult> {
@@ -115,8 +140,10 @@ export async function runTurn(db: Db, turn: Turn): Promise<TurnResult> {
     pending = db.pendingConfirm(turn.sender);
   }
   let confirmNote: string | null = null;
+  let approvedAt: number | null = null; // a yes is spendable only within the turn it was given
   if (pending && isAffirmative(turn.text)) {
-    db.confirm(turn.sender);
+    approvedAt = Date.now();
+    db.confirm(turn.sender, approvedAt);
     confirmNote = `The user just confirmed this action: "${pending.summary}". Call run_agent with action "act" now; the stored request runs exactly as confirmed. Do not ask again.`;
   } else if (pending && isNegative(turn.text)) {
     db.clearConfirms(turn.sender);
@@ -217,14 +244,9 @@ export async function runTurn(db: Db, turn: Turn): Promise<TurnResult> {
           const act = a.action === "act" || ACT_WORDS.test(a.goal); // the model does not get to call a checkout walk a "read"
           let { url, goal } = a;
           if (act) {
-            const confirmed = db.takeConfirmed(turn.sender);
-            if (!confirmed) {
-              const summary = a.what_would_happen ?? a.goal;
-              db.requestConfirm(turn.sender, summary, { url: a.url, goal: a.goal });
-              return `NEEDS_CONFIRMATION. Nothing was done. Ask the user, in one short question ending with "yes/no?", to confirm exactly this: ${summary}`;
-            }
-            url = confirmed.url ?? url; // run exactly what the user said yes to
-            goal = confirmed.goal ?? goal;
+            const gate = gateAct(db, turn.sender, a, approvedAt);
+            if ("ask" in gate) return `NEEDS_CONFIRMATION. Nothing was done. Ask the user, in one short question ending with "yes/no?", to confirm exactly this: ${gate.ask}`;
+            ({ url, goal } = gate);
           }
           if (db.agentRunsToday(turn.sender) >= MAX_AGENT_RUNS) {
             return `budget: this user has used today's ${MAX_AGENT_RUNS} website runs. Tell them it resets tomorrow.`;
